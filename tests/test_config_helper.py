@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -275,6 +276,42 @@ class UncommentTest(unittest.TestCase):
         reread = self.updater()
         reread.read_string(once)
         self.assertEqual(reread["gcode_macro _PARK_VARS"]["variable_min_z"].value.split()[0], "30")
+
+
+class AddMacrosTest(unittest.TestCase):
+    PATCH = (
+        "[gcode_macro _LEAVE]\n"
+        "description: Leave the chute\n"
+        "gcode:\n"
+        "  {% if 'y' in printer.toolhead.homed_axes %}\n"
+        "    G1 Y212\n"
+        "  {% endif %}\n"
+    )
+
+    def apply(self, tmp, add_macros):
+        updater = ConfigUpdater(
+            strict=False,
+            allow_no_value=True,
+            space_around_delimiters=False,
+            delimiters=(":", "="),
+        )
+        updater.read_string("[gcode_macro _VARS]\nvariable_a: 1\n")
+        patch = Path(tmp) / "patch.cfg"
+        patch.write_text(self.PATCH)
+        updated = config_helper.override_cfg(updater, patch, add_macros=add_macros)
+        return updated, str(updater)
+
+    def test_a_missing_macro_is_skipped_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            updated, rendered = self.apply(tmp, False)
+        self.assertFalse(updated)
+        self.assertNotIn("_LEAVE", rendered)
+
+    def test_a_missing_macro_is_added_with_add_macros(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            updated, rendered = self.apply(tmp, True)
+        self.assertTrue(updated)
+        self.assertTrue(rendered.endswith("\n\n" + self.PATCH) or rendered.endswith("\n\n" + self.PATCH + "\n"))
 
 
 if __name__ == "__main__":

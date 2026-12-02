@@ -315,7 +315,8 @@ def override_cfg(updater,
                  allow_new_section=True,
                  include_sections=None,
                  exclude_sections=None,
-                 uncomment=False):
+                 uncomment=False,
+                 add_macros=False):
     overrides = ConfigUpdater(strict=False, allow_no_value=True, space_around_delimiters=False, delimiters=(':'))
     updated = False
     with open(override_cfg_file, 'r') as file:
@@ -346,7 +347,8 @@ def override_cfg(updater,
                 include = section_name.replace('include ', '')
                 if add_include(updater, include):
                     updated = True
-            elif 'gcode_macro' not in section_name and 'gcode_shell_command' not in section_name and allow_new_section:
+            elif allow_new_section and (('gcode_macro' not in section_name and 'gcode_shell_command' not in section_name)
+                                        or (add_macros and section_name.startswith('gcode_macro '))):
                 new_section = overrides.get_section(section_name, None)
                 if new_section and not has_deleted_value(new_section):
                     last_section = _last_section(updater)
@@ -399,6 +401,8 @@ def main():
     # with --patches / --replace-section-entry: an entry the file only has commented out (# key: value) is
     # set where it stands instead of appended, and an entry already holding the value is left as it is
     opts.add_option("", "--uncomment", dest="uncomment", default=False, action='store_true')
+    # with --patches: a gcode_macro section of the patch file that the file lacks is added (normally skipped)
+    opts.add_option("", "--add-macros", dest="add_macros", default=False, action='store_true')
     options, _ = opts.parse_args()
 
     if '/' in options.config_file and os.path.exists(options.config_file):
@@ -553,7 +557,8 @@ def main():
                 allow_delete_section=True,
                 allow_delete_entry=True,
                 allow_new_section=True,
-                uncomment=options.uncomment)
+                uncomment=options.uncomment,
+                add_macros=options.add_macros)
         else:
             raise Exception(f"Patches Config File {options.overrides} not found")
     elif options.overrides:
