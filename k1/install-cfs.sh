@@ -6,9 +6,9 @@
 #
 # AFC's installer is used without its menus: k1/afc-bridge.py calls the function its install menu
 # calls (install_afc) with the menu's choices for the unit and the kit's toolhead sensor pin, as
-# AFC's own tests do. Those are AFC's internal names, so AFC is cloned at the commit this script
-# was tested with (AFC_TESTED_REF); --afc-branch / --afc-ref pick another. If AFC's names have
-# changed, nothing is changed and the script says so.
+# AFC's own tests do. AFC is cloned at the newest commit of its DEV branch; --afc-branch /
+# --afc-ref pick another. Those are AFC's internal names: if they have changed, nothing is changed,
+# and the script says so and names the AFC commit it was last tested with (AFC_TESTED_REF).
 #
 # The unit fed through the kit's tool head:
 #   cfs   a Creality CFS on the kit's USB cable (default)
@@ -23,13 +23,13 @@
 # knows nothing of AFC; --update and --kalico-branch keep Kalico's checkout, and so AFC's links.
 #
 # Usage: /usr/data/pellcorp/k1/install-cfs.sh [--mmu cfs|htlf] [--afc-branch BRANCH] [--afc-ref COMMIT]
-#   --afc-branch  clone this branch of AFC (its newest commit, unless --afc-ref is given too)
+#   --afc-branch  clone this branch of AFC instead of DEV (its newest commit, unless --afc-ref too)
 #   --afc-ref     use this AFC commit; for an AFC cloned already, its checkout is moved to it
 
 AFC_REPO=https://github.com/AFCProject/AFC-Klipper-Add-On.git
 # the Creality CFS unit is only on AFC's DEV branch so far
 AFC_BRANCH=DEV
-# the AFC commit k1/afc-bridge.py was tested with (DEV, 2026-11-29)
+# the AFC commit k1/afc-bridge.py was last tested with (DEV, 2026-11-29): named when AFC has changed
 AFC_TESTED_REF=3ea43436fd31c7abff7601c0ae0b8193bc971480
 AFC_DIR=/usr/data/AFC-Klipper-Add-On
 CONFIG_DIR=/usr/data/printer_data/config
@@ -179,11 +179,10 @@ if [ -z "$AFC_PYTHON" ]; then
 fi
 
 if [ ! -d $AFC_DIR/.git ]; then
-  # the tested commit, unless another branch or commit was asked for
-  [ -z "$afc_branch" ] && [ -z "$afc_ref" ] && afc_ref=$AFC_TESTED_REF
+  # DEV's newest commit, unless another branch or commit was asked for
   echo "INFO: Cloning AFC (${afc_branch:-$AFC_BRANCH}${afc_ref:+ at $afc_ref}) ..."
   git clone -b ${afc_branch:-$AFC_BRANCH} $AFC_REPO $AFC_DIR || exit $?
-  # the branch stays checked out (moved back to the commit), so AFC's own updates still work
+  # with --afc-ref the branch stays checked out (moved back to the commit), so AFC's own updates still work
   if [ -n "$afc_ref" ] && ! git -C $AFC_DIR reset -q --hard $afc_ref; then
     echo "FATAL: AFC has no commit $afc_ref"
     rm -rf $AFC_DIR
