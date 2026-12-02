@@ -1,0 +1,19 @@
+# K1, K1C, K1 SE with the CFS upgrade kit: the cutter pin, chute and wiper. Measured on a K1
+# (pellcorp/creality#1709); the K1C and K1 SE have the same frame and are assumed to match.
+[gcode_macro _AFC_CUT_TIP_VARS]
+variable_pin_loc_xy: 42, 218.5
+variable_cut_move_dist: 7.0
+variable_safe_loc_y: 212
+
+[gcode_macro _AFC_POOP_VARS]
+variable_purge_loc_xy: 148.0, 225.3
+variable_safe_loc_y: 212
+
+[gcode_macro _AFC_BRUSH_VARS]
+variable_brush_loc: 167, 226, -1
+variable_brush_width: 13
+variable_safe_loc_y: 212
+
+[gcode_macro _AFC_PARK_VARS]
+variable_park_loc_xy: 148.0, 225.3
+variable_safe_loc_y: 212
