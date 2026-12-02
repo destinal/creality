@@ -162,5 +162,120 @@ class ReplaceSectionValueTest(unittest.TestCase):
         self.assert_z_offset_follows_section(updater)
 
 
+class UncommentTest(unittest.TestCase):
+    @staticmethod
+    def updater(path=FRAGMENTS / "commented-entries.cfg"):
+        updater = ConfigUpdater(
+            strict=False,
+            allow_no_value=True,
+            space_around_delimiters=False,
+            delimiters=(":", "="),
+        )
+        with path.open() as config_file:
+            updater.read_file(config_file)
+        return updater
+
+    def test_a_commented_entry_is_set_in_its_place(self):
+        updater = self.updater()
+
+        updated = config_helper.replace_section_value(
+            updater, "gcode_macro _POOP_VARS", "variable_min_z", "30", uncomment=True
+        )
+
+        self.assertTrue(updated)
+        self.assertIn(
+            "variable_purge_loc_xy             : -99, -99    # (x,y) Location of where to purge\n"
+            "variable_min_z                    : 30        # Minimum Z for travel to and from purge\n"
+            "# Choose a Y within the printer's travel range.\n"
+            "# variable_safe_loc_y             : <Y>\n",
+            str(updater),
+        )
+        self.assertEqual(updater["gcode_macro _POOP_VARS"]["variable_min_z"].value.split()[0], "30")
+
+    def test_a_commented_entry_after_other_comment_lines_keeps_them(self):
+        updater = self.updater()
+
+        config_helper.replace_section_value(
+            updater, "gcode_macro _POOP_VARS", "variable_safe_loc_y", "212", uncomment=True
+        )
+
+        self.assertIn(
+            "# variable_min_z                  : 0         # Minimum Z for travel to and from purge\n"
+            "# Choose a Y within the printer's travel range.\n"
+            "variable_safe_loc_y               : 212\n"
+            "variable_purge_spd                : 6.5       # Speed, in mm/s, of the purge.\n",
+            str(updater),
+        )
+
+    def test_an_unaligned_commented_entry(self):
+        updater = self.updater()
+
+        config_helper.replace_section_value(
+            updater, "gcode_macro _POOP_VARS", "variable_purge_length_modifier", "0.6", uncomment=True
+        )
+
+        self.assertIn("variable_purge_length_modifier     : 0.6\n", str(updater))
+        self.assertNotIn("#variable_purge_length_modifier", str(updater))
+
+    def test_examples_for_another_section_are_not_taken(self):
+        updater = self.updater()
+
+        config_helper.replace_section_value(
+            updater, "gcode_macro _PARK_VARS", "variable_safe_loc_y", "212", uncomment=True
+        )
+
+        rendered = str(updater)
+        self.assertIn("# variable_safe_loc_y     : 250\n", rendered)
+        self.assertEqual(updater["gcode_macro _PARK_VARS"]["variable_safe_loc_y"].value.strip(), "212")
+
+    def test_an_entry_holding_the_value_is_left_as_it_is(self):
+        updater = self.updater()
+        before = str(updater)
+
+        updated = config_helper.replace_section_value(
+            updater, "gcode_macro _POOP_VARS", "variable_purge_spd", "6.5", uncomment=True
+        )
+
+        self.assertFalse(updated)
+        self.assertEqual(str(updater), before)
+
+    def test_a_changed_value_keeps_the_comment(self):
+        updater = self.updater()
+
+        updated = config_helper.replace_section_value(
+            updater, "gcode_macro _POOP_VARS", "variable_purge_loc_xy", "148, 225.3", uncomment=True
+        )
+
+        self.assertTrue(updated)
+        self.assertIn(
+            "variable_purge_loc_xy             : 148, 225.3  # (x,y) Location of where to purge\n",
+            str(updater),
+        )
+
+    def test_without_uncomment_a_new_entry_is_appended(self):
+        updater = self.updater()
+
+        config_helper.replace_section_value(updater, "gcode_macro _POOP_VARS", "variable_min_z", "30")
+
+        rendered = str(updater)
+        self.assertIn("# variable_min_z                  : 0 ", rendered)
+        self.assertIn("variable_min_z: 30\n", rendered)
+
+    def test_patches_apply_once(self):
+        updater = self.updater()
+        patch = FRAGMENTS / "commented-entries-patch.cfg"
+
+        self.assertTrue(config_helper.override_cfg(updater, patch, uncomment=True))
+        once = str(updater)
+        self.assertFalse(config_helper.override_cfg(updater, patch, uncomment=True))
+
+        self.assertEqual(str(updater), once)
+        self.assertEqual(once.count("variable_min_z "), 2)
+        self.assertNotIn("# variable_min_z ", once.split("[gcode_macro _PARK_VARS]")[0])
+        reread = self.updater()
+        reread.read_string(once)
+        self.assertEqual(reread["gcode_macro _PARK_VARS"]["variable_min_z"].value.split()[0], "30")
+
+
 if __name__ == "__main__":
     unittest.main()

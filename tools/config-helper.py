@@ -4,7 +4,7 @@
 # https://github.com/pyscaffold/configupdater
 #
 
-import optparse, os, sys
+import optparse, os, re, sys
 import os.path
 from configupdater import ConfigUpdater
 from configupdater.block import Comment, Space
@@ -66,10 +66,111 @@ def replace_section_multiline_value(updater, section_name, key, lines):
     return False
 
 
-def replace_section_value(updater, section_name, key, value):
+# an entry line, commented out or not: "# variable_min_z      : 0     # Minimum Z"
+_ENTRY_LINE = re.compile(r'^(?P<prefix>\s*[#;]+\s*)?(?P<key>[^\s:=#;]+)(?P<pad>\s*)(?P<delim>[:=])(?P<value>.*?)(?P<comment>\s+[#;].*)?$')
+_COMMENTED_HEADER = re.compile(r'^\s*[#;]+\s*\[')
+
+
+def _strip_inline_comment(value):
+    match = re.search(r'\s[#;]', value)
+    return (value[:match.start()] if match else value).strip()
+
+
+def _entry_line(line, value):
+    """
+    The entry `line` (commented out or not) with `value` set, as a person editing the file would
+    leave it: uncommented, the delimiter and the inline comment in their columns.
+    """
+    match = _ENTRY_LINE.match(line.rstrip('\n'))
+    prefix = match.group('prefix') or ''
+    pad = match.group('pad')
+    if pad:
+        # the key moves left by the removed '# ', so the delimiter keeps its column
+        pad += ' ' * len(prefix)
+    new_line = f"{match.group('key')}{pad}{match.group('delim')} {value}"
+    comment = match.group('comment')
+    if comment:
+        column = match.start('comment') + len(comment) - len(comment.lstrip())
+        new_line = new_line.ljust(column - 1) + ' ' + comment.lstrip()
+    return new_line + '\n'
+
+
+def _commented_entry(section, key):
+    """
+    The comment block and line index of an entry of the section that is only there commented out
+    (`# key: value`), or None. A commented section header ends the search: what follows it are
+    examples for another section.
+    """
+    entry = re.compile(r'^\s*[#;]+\s*' + re.escape(key) + r'\s*[:=]')
+    for block in section.structure:
+        if isinstance(block, Comment):
+            for index, line in enumerate(block.lines):
+                if _COMMENTED_HEADER.match(line):
+                    return None
+                if entry.match(line):
+                    return block, index
+    return None
+
+
+def _option_from_line(updater, line):
+    parsed = ConfigUpdater(strict=False, allow_no_value=True, space_around_delimiters=False, delimiters=(":", "="))
+    parsed.optionxform = updater.optionxform
+    parsed.read_string(f"[entry]\n{line}")
+    return next(parsed['entry'].iter_options()).detach()
+
+
+def _set_entry_in_place(updater, section, key, value):
+    """
+    Set an entry where it stands: an entry that is only commented out is uncommented with the new
+    value (instead of a second entry at the end of the section), comments and alignment kept; an
+    entry already holding the value is left alone.
+
+    :return: True if the file changed, False if nothing changed, None if there is no such entry
+    """
+    value = value.strip()
+    current = section.get(key, None)
+    if current is not None:
+        if len(current.lines) > 1:
+            return None
+        if _strip_inline_comment(current.value or '') == value:
+            return False
+        if not current.lines:  # added in this run, not read from the file
+            return None
+        index = section.structure.index(current)
+        option = _option_from_line(updater, _entry_line(current.lines[0], value))
+        current.detach()
+        option.attach(section)
+        section.structure.insert(index, option)
+        return True
+
+    found = _commented_entry(section, key)
+    if found is None:
+        return None
+    block, line_index = found
+    after = block.lines[line_index + 1:]
+    option = _option_from_line(updater, _entry_line(block.lines[line_index], value))
+    index = section.structure.index(block)
+    if after:
+        rest = Comment(section)
+        for line in after:
+            rest.add_line(line)
+        section.structure.insert(index + 1, rest)
+    option.attach(section)
+    section.structure.insert(index + 1, option)
+    del block.lines[line_index:]
+    if not block.lines:
+        block.detach()
+    return True
+
+
+def replace_section_value(updater, section_name, key, value, uncomment=False):
     if updater.has_section(section_name):
         section = updater.get_section(section_name, None)
         if section is not None:
+            if uncomment:
+                changed = _set_entry_in_place(updater, section, key, value)
+                if changed is not None:
+                    return changed
             current_value = section.get(key, None)
             if current_value:
                 if key in section and current_value.value != value:
@@ -213,7 +314,8 @@ def override_cfg(updater,
                  allow_delete_entry=True,
                  allow_new_section=True,
                  include_sections=None,
-                 exclude_sections=None):
+                 exclude_sections=None,
+                 uncomment=False):
     overrides = ConfigUpdater(strict=False, allow_no_value=True, space_around_delimiters=False, delimiters=(':'))
     updated = False
     with open(override_cfg_file, 'r') as file:
@@ -238,7 +340,7 @@ def override_cfg(updater,
                         if replace_section_multiline_value(updater, section_name, entry, value.lines):
                             updated = True
                     elif value and len(value.lines) == 1:
-                        if replace_section_value(updater, section_name, entry, value.value):
+                        if replace_section_value(updater, section_name, entry, value.value, uncomment=uncomment):
                             updated = True
             elif 'include ' in section_name:
                 include = section_name.replace('include ', '')
@@ -294,6 +396,9 @@ def main():
     opts.add_option("", "--exclude-sections", dest="exclude_sections", default=False)
     opts.add_option("", "--include-sections", dest="include_sections", default=False)
     opts.add_option("", "--patches", dest="patches", nargs=1, type="string")
+    # with --patches / --replace-section-entry: an entry the file only has commented out (# key: value) is
+    # set where it stands instead of appended, and an entry already holding the value is left as it is
+    opts.add_option("", "--uncomment", dest="uncomment", default=False, action='store_true')
     options, _ = opts.parse_args()
 
     if '/' in options.config_file and os.path.exists(options.config_file):
@@ -433,7 +538,7 @@ def main():
         updated_icon = replace_section_value(updater, macro, "icon", options.add_macro[2])
         updated = added_macro or update_display_name or updated_icon
     elif options.replace_section_entry:
-        updated = replace_section_value(updater, options.replace_section_entry[0], options.replace_section_entry[1], options.replace_section_entry[2])
+        updated = replace_section_value(updater, options.replace_section_entry[0], options.replace_section_entry[1], options.replace_section_entry[2], uncomment=options.uncomment)
     elif options.remove_include:
         updated = remove_include(updater, options.remove_include)
     elif options.add_include:
@@ -447,7 +552,8 @@ def main():
                 options.patches,
                 allow_delete_section=True,
                 allow_delete_entry=True,
-                allow_new_section=True)
+                allow_new_section=True,
+                uncomment=options.uncomment)
         else:
             raise Exception(f"Patches Config File {options.overrides} not found")
     elif options.overrides:
