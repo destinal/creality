@@ -1,0 +1,3 @@
+# K1 Max with the CFS upgrade kit: the cut ends at the lever switch (Y 306) plus about 1 mm
+[stepper_y]
+position_max: 307.5
